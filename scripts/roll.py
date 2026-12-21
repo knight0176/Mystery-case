@@ -3,10 +3,11 @@
 Avoids values used in the most recent cases recorded in records.txt,
 so consecutive cases do not drift back to the same setting/motive.
 
-Usage:
-    py roll.py                         # roll everything
-    py roll.py --fix 時代=1920年代 --fix 國家=美國
-    py roll.py --recent 3 --records path/to/records.txt
+Usage (use `python` or `py` instead of `python3` on Windows if needed):
+    python3 roll.py                                 # roll everything
+    python3 roll.py --fix 時代=1920年代 --fix 國家=美國   # fix values for this case
+    python3 roll.py --only 地區=歐洲,北美 --only 世界觀=寫實  # restrict choices (player preferences)
+    python3 roll.py --recent 3 --records path/to/records.txt
 """
 import argparse
 import os
@@ -23,10 +24,6 @@ TABLES = {
     "時代": [
         "都鐸時代（1500年代）", "1700年代", "1800年代前期", "1890年代", "1900–1910年代", "1920年代", "1930年代", "1940年代",
         "1950年代", "1960年代", "1970年代", "1980年代", "1990年代", "2000年後",
-    ],
-    "國家": [
-        "英國", "美國", "法國", "義大利", "德國", "奧地利", "瑞士", "北歐",
-        "荷蘭或比利時", "西班牙或葡萄牙", "愛爾蘭", "希臘", "東歐", "加拿大", "澳洲",
     ],
     "場景": [
         "鄉間宅邸", "城市公寓大樓", "書店或古董店", "火車", "郵輪或渡輪",
@@ -50,6 +47,23 @@ TABLES = {
         "協助調查的人（醫生、警察、律師）", "跟死者公開衝突的人（最先被懷疑者）",
         "受死者照顧或資助的人", "生意夥伴",
     ],
+}
+
+# Countries grouped by region: a region is rolled first, then a country in it,
+# so the result is not dominated by whichever region has the most entries.
+REGIONS = {
+    "歐洲": [
+        "英國", "愛爾蘭", "法國", "義大利", "德國", "奧地利", "瑞士", "北歐",
+        "荷蘭或比利時", "西班牙或葡萄牙", "希臘", "東歐", "俄羅斯",
+    ],
+    "北美": ["美國", "加拿大"],
+    "大洋洲": ["澳洲", "紐西蘭"],
+    "拉丁美洲": ["墨西哥", "阿根廷", "巴西", "古巴"],
+    "東亞": ["日本", "中國", "韓國", "台灣", "香港"],
+    "東南亞": ["泰國", "越南", "新加坡或馬來西亞"],
+    "南亞": ["印度"],
+    "中東與北非": ["埃及", "土耳其", "摩洛哥", "伊朗"],
+    "非洲": ["南非", "肯亞"],
 }
 
 # Non-realistic worlds. When one is rolled, 時代/國家 are replaced by it.
@@ -118,12 +132,19 @@ def pick(options, avoid):
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser()
-    ap.add_argument("--fix", action="append", default=[], help="key=value fixed by the player")
+    ap.add_argument("--fix", action="append", default=[], help="key=value fixed for this case")
+    ap.add_argument("--only", action="append", default=[],
+                    help="key=v1,v2 restrict a key to these values (player preferences)")
     ap.add_argument("--recent", type=int, default=3)
     ap.add_argument("--records", default=os.path.join(here, "..", "records.txt"))
     args = ap.parse_args()
 
     fixed = parse_seed(";".join(args.fix))
+    only = {k: [v.strip() for v in re.split(r"[,，]", vals) if v.strip()]
+            for k, vals in parse_seed(";".join(args.only)).items()}
+
+    def restrict(key, options):
+        return [o for o in options if o in only[key]] or options if key in only else options
     recent = recent_seeds(args.records, args.recent)
 
     result = {}
@@ -132,22 +153,41 @@ def main():
         result["世界觀"] = fixed["世界觀"]
     else:
         avoid = {s.get("世界觀") for s in recent}
-        if rng.random() < FANTASY_CHANCE:
+        chance = FANTASY_CHANCE
+        if "世界觀" in only:
+            allow_real = "寫實" in only["世界觀"]
+            allow_fantasy = any(v.startswith("架空") for v in only["世界觀"])
+            chance = 0.0 if not allow_fantasy else (1.0 if not allow_real else FANTASY_CHANCE)
+        if rng.random() < chance:
             worlds = [w for w in FANTASY_WORLDS if f"架空：{w}" not in avoid] or FANTASY_WORLDS
             result["世界觀"] = "架空：" + rng.choice(worlds)
         else:
             result["世界觀"] = "寫實"
     fantasy = result["世界觀"].startswith("架空")
 
+    if fantasy and "國家" not in fixed:
+        result["國家"] = "—"
+    elif "國家" in fixed:
+        result["國家"] = fixed["國家"]
+    else:
+        regions = restrict("地區", list(REGIONS))
+        countries = [c for r in regions for c in REGIONS[r]]
+        countries = restrict("國家", countries)
+        avoid = {s.get("國家") for s in recent}
+        allowed_regions = [r for r in regions if any(c in countries and c not in avoid for c in REGIONS[r])] or regions
+        region = rng.choice(allowed_regions)
+        pool = [c for c in REGIONS[region] if c in countries] or REGIONS[region]
+        result["國家"] = pick(pool, avoid)
+
     for key, options in TABLES.items():
-        if fantasy and key in ("時代", "國家") and key not in fixed:
+        if fantasy and key == "時代" and key not in fixed:
             result[key] = "—"
             continue
         if key in fixed:
             result[key] = fixed[key]
             continue
         avoid = {s[key] for s in recent if key in s}
-        result[key] = pick(options, avoid)
+        result[key] = pick(restrict(key, options), avoid)
 
     if "詭計" in fixed:
         result["詭計"] = fixed["詭計"]
