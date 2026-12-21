@@ -129,23 +129,37 @@ def pick(options, avoid):
     return rng.choice(allowed or options)
 
 
-def main():
-    here = os.path.dirname(os.path.abspath(__file__))
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--fix", action="append", default=[], help="key=value fixed for this case")
-    ap.add_argument("--only", action="append", default=[],
-                    help="key=v1,v2 restrict a key to these values (player preferences)")
-    ap.add_argument("--recent", type=int, default=3)
-    ap.add_argument("--records", default=os.path.join(here, "..", "records.txt"))
-    args = ap.parse_args()
+def parse_only(items):
+    """Parse ['key=v1,v2', ...] into {key: [v1, v2]}."""
+    return {k: [v.strip() for v in re.split(r"[,，]", vals) if v.strip()]
+            for k, vals in parse_seed(";".join(items)).items()}
 
-    fixed = parse_seed(";".join(args.fix))
-    only = {k: [v.strip() for v in re.split(r"[,，]", vals) if v.strip()]
-            for k, vals in parse_seed(";".join(args.only)).items()}
+
+def bank_seeds(index_path):
+    """Seeds of question-bank cases not yet played (they must not be repeated either)."""
+    if not os.path.exists(index_path):
+        return []
+    seeds = []
+    with open(index_path, encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("#") or "|" not in line:
+                continue
+            parts = [p.strip() for p in line.split("|")]
+            if len(parts) >= 5 and parts[2] in ("出題中", "未玩", "進行中"):
+                seeds.append(parse_seed(parts[4]))
+    return seeds
+
+
+def roll(fixed=None, only=None, recent=None):
+    """Roll one design seed. `recent` is a list of seed dicts whose values should be avoided."""
+    fixed = fixed or {}
+    only = only or {}
+    recent = recent or []
 
     def restrict(key, options):
-        return [o for o in options if o in only[key]] or options if key in only else options
-    recent = recent_seeds(args.records, args.recent)
+        if key not in only:
+            return options
+        return [o for o in options if o in only[key]] or options
 
     result = {}
 
@@ -171,10 +185,10 @@ def main():
         result["國家"] = fixed["國家"]
     else:
         regions = restrict("地區", list(REGIONS))
-        countries = [c for r in regions for c in REGIONS[r]]
-        countries = restrict("國家", countries)
+        countries = restrict("國家", [c for r in regions for c in REGIONS[r]])
         avoid = {s.get("國家") for s in recent}
-        allowed_regions = [r for r in regions if any(c in countries and c not in avoid for c in REGIONS[r])] or regions
+        allowed_regions = [r for r in regions
+                           if any(c in countries and c not in avoid for c in REGIONS[r])] or regions
         region = rng.choice(allowed_regions)
         pool = [c for c in REGIONS[region] if c in countries] or REGIONS[region]
         result["國家"] = pick(pool, avoid)
@@ -195,7 +209,9 @@ def main():
         used = set()
         for s in recent:
             used.update(t.strip() for t in s.get("詭計", "").split("+") if t.strip())
-        allowed = [t for t in TRICKS if t not in used] or TRICKS
+        allowed = [t for t in TRICKS if t not in used]
+        if len(allowed) < 2:
+            allowed = TRICKS
         result["詭計"] = "+".join(rng.sample(allowed, 2))
 
     if "靈感類型" in fixed:
@@ -209,8 +225,29 @@ def main():
     else:
         result["轉折"] = rng.choice(TWISTS) if rng.random() < TWIST_CHANCE else "無"
 
+    return result
+
+
+def format_seed(seed):
+    return "; ".join(f"{k}={v}" for k, v in seed.items())
+
+
+def main():
+    here = os.path.dirname(os.path.abspath(__file__))
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--fix", action="append", default=[], help="key=value fixed for this case")
+    ap.add_argument("--only", action="append", default=[],
+                    help="key=v1,v2 restrict a key to these values (player preferences)")
+    ap.add_argument("--recent", type=int, default=3)
+    ap.add_argument("--records", default=os.path.join(here, "..", "records.txt"))
+    ap.add_argument("--index", default=os.path.join(here, "..", "cases", "index.txt"))
+    args = ap.parse_args()
+
+    recent = recent_seeds(args.records, args.recent) + bank_seeds(args.index)
+    seed = roll(parse_seed(";".join(args.fix)), parse_only(args.only), recent)
+
     sys.stdout.reconfigure(encoding="utf-8")
-    print("; ".join(f"{k}={v}" for k, v in result.items()))
+    print(format_seed(seed))
 
 
 if __name__ == "__main__":

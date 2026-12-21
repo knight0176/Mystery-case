@@ -8,7 +8,8 @@
 
 - **公平推理**：每條關鍵線索只有一種解讀，答案是組合事實證出來的；每一步推論都有至少兩條發現途徑
 - **不給提示**：旁白只給事實、對話、語氣和表情，無辜的人也會緊張、說謊
-- **謎底先鎖定**：開局由子代理出題並存檔，公布雜湊值；結案時再算一次，證明謎底沒改過
+- **題庫，開局不用等**：題目事先由子代理出好存在 `cases/`，開局直接抽一題；結案後存貨不夠會在背景自動補
+- **謎底先鎖定**：出題時就算好雜湊值，開局公布；結案時再算一次，證明謎底沒改過
 - **對質**：指認後兇手會反駁 2–4 輪，要拿對的證據拆穿，失誤三次就不起訴
 - **擲骰出題**：`scripts/roll.py` 隨機決定世界觀、地區與國家、時代、場景、動機、死法、兇手位置、詭計，並避開最近三題用過的；有機率抽到架空世界（附明確的世界規則）
 - **角色有人味**：每個角色有自己的說話方式、在意的事和對其他人的看法
@@ -34,6 +35,8 @@ git clone https://github.com/knight0176/Mystery-case.git ~/.claude/skills/myster
 
 戰績檔 `records.txt` 第一次開局時會自動從 `records.example.txt` 建立；你的偏好寫在它的開頭。
 
+題庫一開始是空的，第一題會當場出（要等幾分鐘）。想先備好幾題，可以說「幫我建題庫，5 星和 7 星各兩題」。
+
 ## 開局
 
 叫用 `mystery-case` 技能（Claude Code 裡是輸入 `/mystery-case`），或直接說「來一題推理」「來一題 7 顆星的」。可以指定背景，例如「1920 年代的美國」「要太空站」「不要奇幻」。
@@ -52,12 +55,20 @@ git clone https://github.com/knight0176/Mystery-case.git ~/.claude/skills/myster
 - 題外話、問規則不算行動
 - 行動用完還能繼續查，超出的步數會另外記；不管超出多少，關主都不會主動給答案
 
-## 擲骰程式
+## 擲骰與題庫
 
 ```bash
 python3 scripts/roll.py                                   # 全部隨機
 python3 scripts/roll.py --fix 時代=1920年代 --fix 國家=美國  # 這題固定某些項目
 python3 scripts/roll.py --only 地區=歐洲,北美 --only 世界觀=寫實  # 限制範圍
+```
+
+題庫由 `scripts/bank.py` 管理，平常由關主自動呼叫：
+
+```bash
+python3 scripts/bank.py status                       # 看存貨（不會顯示題目內容）
+python3 scripts/bank.py reserve --difficulty 7 --count 2 --only 地區=歐洲,北美
+python3 scripts/bank.py pick --difficulty 7
 ```
 
 Windows 上如果沒有 `python3`，改用 `python` 或 `py`。
@@ -67,8 +78,10 @@ Windows 上如果沒有 `python3`，改用 `python` 或 `py`。
 ```
 SKILL.md                    主規則
 references/case-design.md   出題清單、自我檢查、謎底格式
+references/designer-prompt.md  出題子代理的指示範本
 scripts/roll.py             擲骰程式
+scripts/bank.py             題庫管理
 scripts/hash.py             算謎底雜湊（跨平台）
 records.example.txt         戰績與偏好範本
-cases/                      謎底檔（不進版控）
+cases/                      題庫：謎底檔與索引（不進版控）
 ```
