@@ -13,7 +13,8 @@ Usage (use `python` or `py` instead of `python3` on Windows if needed):
     python3 bank.py seed <number>          # designer subagent only
     python3 bank.py add <number>           # after the solution file is written
     python3 bank.py fail <number>          # designer failed: drop the reservation
-    python3 bank.py pick --difficulty 7    # exit code 2 if nothing is available
+    python3 bank.py pick --difficulty 7    # exit code 2 if nothing is available;
+                                           # then lists the nearest difficulties in stock
     python3 bank.py done <number> [--abandoned]
     python3 bank.py status
 """
@@ -30,6 +31,7 @@ SKILL = os.path.dirname(HERE)
 CASES = os.path.join(SKILL, "cases")
 INDEX = os.path.join(CASES, "index.txt")
 RECORDS = os.path.join(SKILL, "records.txt")
+MIN_STOCK = 2
 HEADER = "# number | difficulty | status | sha256 | seed\n"
 
 
@@ -132,12 +134,26 @@ def cmd_fail(args):
     print(f"dropped {args.number}")
 
 
+def needs_refill(rows, difficulty):
+    """True if this difficulty is out of stock, or fewer than MIN_STOCK cases remain."""
+    stock = [r for r in rows if r["status"] in ("未玩", "出題中")]
+    return len(stock) < MIN_STOCK or all(r["difficulty"] != difficulty for r in stock)
+
+
+def numbers(rows):
+    return ", ".join(str(r["number"]) for r in rows) or "none"
+
+
 def cmd_pick(args):
     rows = load()
     candidates = sorted((r for r in rows if r["status"] == "未玩" and r["difficulty"] == args.difficulty),
                         key=lambda r: r["number"])
     if not candidates:
         print("NONE")
+        ready = {r["difficulty"] for r in rows if r["status"] == "未玩"}
+        nearest = sorted(ready, key=lambda d: (abs(d - args.difficulty), d))
+        print("nearest difficulties in stock: " + (", ".join(map(str, nearest)) or "none"))
+        print("designing: " + numbers([r for r in rows if r["status"] == "出題中"]))
         sys.exit(2)
     r = candidates[0]
     r["status"] = "進行中"
@@ -145,6 +161,8 @@ def cmd_pick(args):
     print(f"picked {r['number']} (difficulty {r['difficulty']})")
     print(f"file {case_path(r['number'])}")
     print(f"sha256 {r['hash']}")
+    print("refill: " + ("yes" if needs_refill(rows, r["difficulty"]) else "no"))
+    print("designing: " + numbers([x for x in rows if x["status"] == "出題中"]))
 
 
 def cmd_done(args):
@@ -161,7 +179,7 @@ def cmd_status(args):
     for r in rows:
         if r["status"] == "未玩":
             ready[r["difficulty"]] = ready.get(r["difficulty"], 0) + 1
-    designing = sum(1 for r in rows if r["status"] == "出題中")
+    designing = numbers([r for r in rows if r["status"] == "出題中"])
     total = sum(ready.values())
     detail = ", ".join(f"{d}星×{n}" for d, n in sorted(ready.items())) or "無"
     print(f"unplayed {total} ({detail}); designing {designing}")
